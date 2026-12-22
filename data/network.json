@@ -1,5 +1,5 @@
 {
-"meta":{"osm": "2026-12-22", "official": "2026-12-22"},
+"meta":{"osm":"2026-12-22","official":"2026-12-22","read":{"courchevel":"2026-12-22T20:07:00Z","meribel":"2026-12-22T20:07:00Z","les-menuires":"2026-12-22T20:07:00Z","val-thorens":"2026-12-22T20:07:00Z"}},
 "places":[
 {"name":"Courchevel 1850","kind":"village","node":30409,"alias":["courchevel","1850","courchevel croisette","la croisette courchevel"]},
 {"name":"Courchevel Moriond (1650)","kind":"village","node":30472,"alias":["moriond","1650","courchevel 1650"]},

@@ -1,4 +1,5 @@
-const test = require('node:test'), assert = require('node:assert'), { run, planRoute } = require('../tools.js');
+const test = require('node:test'), assert = require('node:assert'), tools = require('../tools.js'), planRoute = a => tools.planRoute({ closed_policy: 'ignore', ...a }), run = { ...tools.run, plan_route: a => tools.run.plan_route({ closed_policy: 'ignore', ...a }) };
+tools.setNow(() => new Date('2026-12-22T07:00:00Z'));
 test('no start asks Claude for the current location and gives a GPS link', () => {
   for (const from of [undefined, 'here', 'my location', 'current location']) { const t = run.plan_route({ from, to: 'Méribel', stops: [{ at: 'Col de la Loze' }], max_colour: 'blue' }); assert.match(t, /^START NOT KNOWN YET/); const u = new URL(t.match(/https:\S+/)[0]).searchParams; assert.equal(u.get('from'), 'here'); assert.equal(u.get('max'), 'blue'); assert.ok(u.get('via')); }
   assert.match(run.travel_times({ within_minutes: 60 }), /^START NOT KNOWN YET/); assert.match(run.travel_times({ from: ['Méribel', 'here'] }), /^START NOT KNOWN YET/); assert.match(run.search({ near: 'my location' }), /^START NOT KNOWN YET/);

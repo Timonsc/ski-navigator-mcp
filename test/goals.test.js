@@ -1,4 +1,6 @@
-const test = require('node:test'), assert = require('node:assert'), { planRoute, R, ToolError } = require('../tools.js');
+const test = require('node:test'), assert = require('node:assert'), tools = require('../tools.js'), { R } = tools;
+tools.setNow(() => new Date('2026-12-22T07:00:00Z'));
+const planRoute = a => tools.planRoute({ closed_policy: 'ignore', ...a });
 const plan = a => planRoute(a).summary, n = (s, c) => (s.runs_by_colour[c] || []).length, find = (s, re) => s.steps.findIndex(x => re.test(x));
 test('at least 3 black runs to Méribel Village', () => { for (const from of ['Les Menuires', 'Courchevel 1850']) assert.ok(n(plan({ from, to: 'Meribel Village', min_runs: { black: 3 } }), 'black') >= 3); });
 test('many blue runs, in Val Thorens within 3 hours', () => { for (const from of ['La Tania', 'Saint Martin']) { const s = plan({ from, to: 'val Thorens', maximise: 'variety', run_filter: { colours: ['blue'] }, time_limit_minutes: 180 }); assert.ok(s.minutes <= 180 && s.minutes > 110 && n(s, 'blue') >= 6 && ['blue', 'green'].includes(s.hardest), JSON.stringify(s)); } });

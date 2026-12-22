@@ -102,7 +102,7 @@ if (inClaude) {
 function plan(quiet) {
   optSum(); if (!R || !S.from || !S.to) return;
   try { localStorage.setItem('tv-opts', JSON.stringify({ max: S.max, prefer: S.prefer })); } catch {}
-  const o = R.route([S.from, ...S.vias, S.to], { max: S.max, prefer: S.prefer, avoid: new Set(S.avoid.keys()), ...S.limits });
+  const o = R.route([S.from, ...S.vias, S.to], { max: S.max, prefer: S.prefer, avoid: new Set([...S.avoid.keys(), ...(S.limits?.skip || [])]), ...S.limits });
   if (o.error) {
     last = null; drawRoute(null); const next = { green: 'blue', blue: 'red', red: 'black' }[S.max];
     $('result').innerHTML = o.error === 'far' ? '<p>That start is too far from any run or lift. Pick a point closer to the slopes.</p>' : `<p>There is no route from ${esc(label(S.from))} to ${esc(label(S.to))} ${S.max === 'black' ? 'with these choices' : `on ${S.max} runs or easier`}.</p>${next ? `<button type="button" id="harder">Allow ${next} runs</button>` : ''}`;
@@ -159,7 +159,7 @@ function info(kind, id, at) {
     p.push(`${x.free ? 'Off-piste itinerary, not groomed' : (cap(x.diff) || 'Ungraded') + ' run'}, ${x.resort}`); if (a != null) p.push(`${km(len)} mapped, from ${N.nodes[a][2]} to ${N.nodes[b][2]} m (${N.nodes[a][2] - N.nodes[b][2]} m down)`);
     const mx = Math.max(0, ...g.map(s => s.pitch)); if (mx) p.push(`Steepest 100 m: about ${mx}%`);
   }
-  if (x.hours) p.push(`Open ${x.hours.replace(' ', ' to ')}`); if (/closed/i.test(x.status || '')) p.push(`Listed as “${x.status}” on 22 December`);
+  if (x.hours) p.push(`Open ${x.hours.replace(' ', ' to ')}`); if (/closed/i.test(x.status || '')) p.push(`Listed as “${x.status}” on 22 December. Check the resort’s live page before you go`);
   const hit = x.name ? { hit: { kind, id, name: x.name } } : point(at.lat, at.lng, `Point near ${h.toLowerCase()}`);
   const el = $('info'); el.innerHTML = `<button class="x" type="button" aria-label="Close">×</button><h2>${esc(h)}</h2>${p.map(t => `<p>${esc(t)}</p>`).join('')}<div class="row"><button type="button" data-r="from">Start here</button><button type="button" data-r="to">Go here</button></div>`; el.hidden = false;
   el.onclick = e => { const r = e.target.closest('button'); if (!r) return; el.hidden = true; if (r.dataset.r) { S[r.dataset.r] = hit; if (r.dataset.r === 'from') stopWatch(); say(''); sync(); plan(); } };
@@ -235,7 +235,7 @@ async function start(d) {
     const u = new URLSearchParams(location.search), here = u.get('from') === 'here' && !d.from, home = { hit: R.search('Val Thorens', 1)[0] }, a = here ? home : R.decode(u.get('from')), b = here && u.get('to') === 'here' ? home : R.decode(u.get('to')); // a route shared as a link
     if (a && b && !d.from) d = { from: a, to: b, vias: (u.get('via') || '').split('_').map(R.decode).filter(Boolean), max: COL[u.get('max')] ? u.get('max') : 'black', prefer: ['easiest', 'lifts'].includes(u.get('prefer')) ? u.get('prefer') : 'fastest', leave: /^\d\d:\d\d$/.test(u.get('leave') || '') ? u.get('leave') : '',
       avoid: (u.get('avoid') || '').split('_').map(k => [k, /^(run|lift)(\d+)$/.exec(k)]).filter(([, m]) => m && net[m[1] + 's'][m[2]]).map(([k, m]) => [k, net[m[1] + 's'][m[2]].name || 'unnamed ' + m[1]]),
-      limits: u.get('nolift') || u.get('in') || +u.get('steep') ? { noTypes: (u.get('nolift') || '').split('_').filter(Boolean), resorts: (u.get('in') || '').split('_').filter(Boolean), steep: +u.get('steep') || 0 } : null };
+      limits: u.get('nolift') || u.get('in') || u.get('skip') || +u.get('steep') ? { skip: (u.get('skip') || '').split('_').filter(k => /^(run|lift)\d+$/.test(k)), noTypes: (u.get('nolift') || '').split('_').filter(Boolean), resorts: (u.get('in') || '').split('_').filter(Boolean), steep: +u.get('steep') || 0 } : null };
     const f = q => ({ hit: R.search(q, 1)[0] }); S.start = home; S.from = d.from || home; S.to = d.to || f('Courchevel 1850'); S.vias = d.vias || []; S.avoid = new Map(d.avoid || []); S.limits = d.limits || null;
     if (d.max) setOpt('max', d.max); if (d.prefer) setOpt('prefer', d.prefer); if (d.leave) $('leave').value = d.leave; if (d.q) $('q').value = d.q;
     sync(); if (here && b) { $('result').innerHTML = ''; S.back = u.get('to') === 'here'; locate(); } else plan();
