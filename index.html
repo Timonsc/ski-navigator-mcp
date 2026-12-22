@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>3 Vallées ski navigator</title>
+<meta name="claude:search" content="Ski route planner and map for Les 3 Vallées: Courchevel, Méribel, Les Menuires, Val Thorens and Orelle. Type or say where you are and where you want to go, and get lifts and runs step by step with times, distances and a height profile on a terrain map with contour lines. Also known as a piste map or ski GPS.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b3a5b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="leaflet.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <section id="panel" aria-label="Route planner">
+    <header><h1>3 Vallées ski navigator</h1><claude-share></claude-share></header>
+    <form id="ask" autocomplete="off">
+      <input id="q" type="text" aria-label="Say or type your route" placeholder="From Val Thorens to La Tania, no black runs" enterkeyhint="go">
+      <button id="mic" type="button" aria-label="Speak your route" hidden><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <button id="go" type="submit">Go</button>
+    </form>
+    <p id="msg" role="status"></p>
+    <div id="ends">
+      <div class="field"><label for="from">From</label><input id="from" type="text" role="combobox" aria-expanded="false" aria-controls="fromList" autocomplete="off" placeholder="Village, lift, run or summit"><button id="here" type="button">My location</button><ul id="fromList" role="listbox" hidden></ul></div>
+      <div class="field"><label for="to">To</label><input id="to" type="text" role="combobox" aria-expanded="false" aria-controls="toList" autocomplete="off" placeholder="Village, lift, run or summit"><button id="swap" type="button">Swap</button><ul id="toList" role="listbox" hidden></ul></div>
+    </div>
+    <details id="opts" open><summary id="optsum">Options</summary><div>
+      <fieldset id="max"><legend>Hardest run</legend></fieldset>
+      <fieldset id="prefer"><legend>Route</legend></fieldset>
+      <label class="time" for="leave">Leave at <input id="leave" type="time"></label>
+    </div></details>
+    <div id="chips"></div>
+    <div id="result" aria-live="polite"><p class="load" id="load">Loading slopes and lifts…</p></div>
+    <footer>Slopes, lifts and place data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> via <a href="https://openskimap.org">OpenSkiMap</a>, 22 December 2026. Hours from <a href="https://www.les3vallees.com/en/live/lifts-and-trails-opening">les3vallees.com</a>, same day. Terrain: Mapzen terrain tiles. Times are estimates. Always follow signs and closures on the mountain.</footer>
+  </section>
+  <section id="mapbox" aria-label="Map"><div id="map"></div><div id="info" hidden></div><button id="base" type="button" hidden>Street map</button></section>
+</main>
+<script src="leaflet.js"></script>
+<script src="router.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

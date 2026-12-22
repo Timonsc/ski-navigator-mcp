@@ -1,0 +1,7 @@
+{
+  "name": "ski-navigator",
+  "private": true,
+  "engines": { "node": ">=22" },
+  "scripts": { "test": "node --test" },
+  "dependencies": { "@modelcontextprotocol/server": "2.6.0", "zod": "^4.2.0" }
+}
