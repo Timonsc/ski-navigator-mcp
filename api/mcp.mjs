@@ -19,7 +19,7 @@ const limits = {
 const run = f => { try { return { content: [{ type: 'text', text: f() }] }; } catch (e) { const known = e instanceof tools.ToolError; if (!known) console.error(e); return { content: [{ type: 'text', text: known ? e.message : 'The planner failed on this request.' }], isError: true }; } };
 
 function server() {
-  const s = new McpServer({ name: 'ski-navigator', title: '3 Vallées ski navigator', version: '2.0.0' }, {
+  const s = new McpServer({ name: 'ski-navigator', title: '3 Vallées ski navigator', version: '2.1.0' }, {
     instructions: `Plans skiing in Les 3 Vallées (Courchevel, La Tania, Méribel, Les Menuires, Saint-Martin, Val Thorens, Orelle).
 The tools are building blocks. Translate any request, however unusual, into them, and combine several calls when one is not enough:
 - Fixed parts go in plan_route stops, in order, with action, stay and times. Wishes go in min_runs, min_ski_km, maximise and run_filter. Hard limits go in max_colour, max_lifts, time and the avoid options.
@@ -27,14 +27,15 @@ The tools are building blocks. Translate any request, however unusual, into them
 - Groups: use travel_times with several starts to find where to meet, then plan one route each. Mixed levels: plan each person with their own max_colour to the same meeting stop and time.
 - Several days or alternatives: call plan_route once for each, and put runs already skied in avoid for variety.
 - If a call says something is not possible, loosen the least important wish, try again, and tell the person what you changed.
-Never make up runs, lifts or times. Ask where the person starts only if they have not said. Pass the current local time as leave_at if they leave now. Restaurants, weather, snow and live closures are not in the data: say so, and use a named place or GPS point for a lunch stop.
+- No start named means: start where the person is now. Do not ask and do not assume a village. Get their current location with your own location tool (exact if you can choose) and pass it as from, "latitude,longitude". The connector cannot read the phone itself. Ask for a start only if you have no location tool, it is refused, or they are not near the slopes. Plans for another day start at a named place, so ask then if none is given.
+Never make up runs, lifts or times. Pass the current local time as leave_at if they leave now. Restaurants, weather, snow and live closures are not in the data: say so, and use a named place or GPS point for a lunch stop.
 In the answer, give the map link and repeat warnings about closing times, off-piste itineraries and closed runs. Summarise long routes instead of listing every step.`
   });
   s.registerTool('plan_route', {
     title: 'Plan a ski route or tour', annotations: readOnly,
     description: 'Plans a timed route on skis from any mix of start, end, ordered stops, goals and limits, and returns every lift and run with a map link. Without goals it is the best way there; with goals it adds runs that fit.',
     inputSchema: z.object({
-      from: name.describe(`Start: ${spot}`), to: name.describe('End, same forms. May equal from.'),
+      from: name.optional().describe(`Start: ${spot}. If the person names no start, get their current location with your location tool and pass it as GPS. Leave out only if you cannot.`), to: name.describe('End, same forms. May equal from. For a round trip back to the current location, "here".'),
       stops: z.array(z.object({ at: name.describe('Place, lift, run or GPS point'), action: z.enum(['pass', 'ski', 'ride']).optional().describe('ski: do the whole run; ride: take the lift from the bottom; pass (default): just get there'), stay_minutes: int(1, 480).optional().describe('Pause here, for example for lunch or a lesson'), not_before: time.optional().describe('Wait here until this time'), arrive_by: time.optional() })).max(15).optional().describe('Fixed stops, in order'),
       min_runs: z.object({ green: int(0, 20), blue: int(0, 20), red: int(0, 20), black: int(0, 20), total: int(0, 40) }).partial().optional().describe('At least this many different runs, per colour or in total, that match run_filter'),
       min_ski_km: num(0, 100).optional().describe('At least this much skiing on matching runs'), min_descent_m: num(0, 20000).optional().describe('At least this much descent on matching runs'), target_ski_km: num(1, 100).optional().describe('About this much skiing, not much more'),
@@ -47,12 +48,12 @@ In the answer, give the map link and repeat warnings about closing times, off-pi
     title: 'Find runs, lifts and places', annotations: readOnly,
     description: 'Find and rank runs, lifts, villages and summits by name or by filter: colour, resort, length, steepness, altitude, direction, grooming, nearness. For questions about the area and for picking runs.',
     inputSchema: z.object({ query: name.optional().describe('Name to look for. Leave out to list everything that matches the filters.'), kind: z.enum(['place', 'lift', 'run']).optional(), ...filter, near: name.optional().describe(`Sort by distance from ${spot}`), sort: z.enum(['length', 'steepness', 'altitude', 'drop']).optional(), ascending: z.boolean().optional(), limit: int(1, 60).optional() })
-  }, a => run(() => tools.search(a)));
+  }, a => run(() => tools.run.search(a)));
   s.registerTool('travel_times', {
     title: 'Compare travel times', annotations: readOnly,
     description: 'Time on skis and lifts from one or more starts to many destinations. For "what can I reach in an hour", "which is closest" and "where should we meet".',
-    inputSchema: z.object({ from: z.array(name).min(1).max(6).describe('One start for each person or option'), to: z.array(name).max(40).optional().describe('Destinations. Leave out for all villages and summits.'), kind: z.enum(['village', 'summit', 'place']).optional(), within_minutes: int(1, 720).optional(), ...limits, limit: int(1, 60).optional() })
-  }, a => run(() => tools.travelTimes(a)));
+    inputSchema: z.object({ from: z.array(name).min(1).max(6).optional().describe('One start for each person or option. If no start is named, pass the current location from your location tool as GPS.'), to: z.array(name).max(40).optional().describe('Destinations. Leave out for all villages and summits.'), kind: z.enum(['village', 'summit', 'place']).optional(), within_minutes: int(1, 720).optional(), ...limits, limit: int(1, 60).optional() })
+  }, a => run(() => tools.run.travel_times(a)));
   return s;
 }
 const handler = createMcpHandler(server);

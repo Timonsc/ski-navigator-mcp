@@ -266,7 +266,7 @@
       return { from, to, vias, options: o };
     }
     const KEY = { p: 'place', l: 'lift', r: 'run' };
-    const code = s => s.hit.kind === 'point' ? s.hit.at.map(v => (+v).toFixed(5)).join(',') : (s.hit.kind === 'lift' ? 'l' : s.hit.kind === 'run' ? 'r' : 'p') + s.hit.id + (s.end === 'top' ? 't' : s.end === 'bottom' ? 'b' : s.ski ? 's' : s.ride ? 'r' : '');
+    const code = s => s.hit.kind === 'here' ? 'here' : s.hit.kind === 'point' ? s.hit.at.map(v => (+v).toFixed(5)).join(',') : (s.hit.kind === 'lift' ? 'l' : s.hit.kind === 'run' ? 'r' : 'p') + s.hit.id + (s.end === 'top' ? 't' : s.end === 'bottom' ? 'b' : s.ski ? 's' : s.ride ? 'r' : '');
     function decode(c) {
       let m = /^(-?\d+\.\d+),(-?\d+\.\d+)$/.exec(c || ''); if (m) return { hit: { kind: 'point', at: [+m[1], +m[2]], name: 'Chosen point' } };
       m = /^([plr])(\d+)([tbsr]?)$/.exec(c || ''); if (!m) return null; const k = KEY[m[1]], id = +m[2];

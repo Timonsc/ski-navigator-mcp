@@ -1,0 +1,8 @@
+const test = require('node:test'), assert = require('node:assert'), { run, planRoute } = require('../tools.js');
+test('no start asks Claude for the current location and gives a GPS link', () => {
+  for (const from of [undefined, 'here', 'my location', 'current location']) { const t = run.plan_route({ from, to: 'Méribel', stops: [{ at: 'Col de la Loze' }], max_colour: 'blue' }); assert.match(t, /^START NOT KNOWN YET/); const u = new URL(t.match(/https:\S+/)[0]).searchParams; assert.equal(u.get('from'), 'here'); assert.equal(u.get('max'), 'blue'); assert.ok(u.get('via')); }
+  assert.match(run.travel_times({ within_minutes: 60 }), /^START NOT KNOWN YET/); assert.match(run.travel_times({ from: ['Méribel', 'here'] }), /^START NOT KNOWN YET/); assert.match(run.search({ near: 'my location' }), /^START NOT KNOWN YET/);
+});
+test('a round trip from the current location', () => { assert.match(run.plan_route({ to: 'here' }), /from=here&to=here/); assert.match(run.plan_route({ from: '45.3290,6.5790', to: 'here', min_runs: { blue: 2 } }), /[2-9] blue .*\n(.*\n)*.*allows red runs/); assert.match(run.plan_route({ from: '45.3290,6.5790', to: 'here', min_runs: { blue: 2 }, max_colour: 'blue' }), /Not fully possible/); });
+test('GPS starts say what they are near, and far ones ask', () => { assert.match(planRoute({ from: '45.3290,6.5790', to: 'Méribel' }).text, /The start is a GPS position \d+ m from/); assert.throws(() => planRoute({ from: '48.8566,2.3522', to: 'Méribel' }), /km from the nearest run or lift.*not at the slopes/); });
+test('named places that contain such words still work', () => { assert.doesNotMatch(run.plan_route({ from: 'Val Thorens', to: 'Méribel' }), /START NOT KNOWN/); });

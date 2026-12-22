@@ -17,6 +17,17 @@ function find(q) {
   return { hit: hits[0], end };
 }
 
+// The server cannot see where a phone is. Without a start, tell Claude to fetch the location, and give a link that uses the phone's own GPS.
+const isHere = q => !q?.trim() || /^\s*(?:here|(?:my |the )?current (?:location|position)|my (?:location|position)|where i am(?: now)?|gps)\s*$/i.test(q);
+const LOCATE = 'START NOT KNOWN YET. Do not ask the person where they are first. Get their current location now with your own location tool (exact, not approximate, if you can choose), then call this tool again with the same input and that location as "latitude,longitude".';
+function locateFirst(a) {
+  const stop = x => { const s = find(x.at); return x.action === 'ski' && s.hit.kind === 'run' ? { ...s, ski: true } : x.action === 'ride' && s.hit.kind === 'lift' ? { ...s, ride: true } : s; };
+  const url = R.link([{ hit: { kind: 'here' } }, ...(a.stops || []).map(stop), a.to ? find(a.to) : { hit: { kind: 'here' } }], { ...limits(a), max: a.max_colour || 'red', leave: a.leave_at }, APP);
+  return `${LOCATE}\nOnly if you have no location tool, or it fails or is refused: ask for the nearest village or lift, and give this link, which starts from the phone's own GPS: ${url}\nThe link plans the way past the fixed stops, without goals such as a number of runs.`;
+}
+function nearest(at) { let d = Infinity; for (const n of net.nodes) d = Math.min(d, R.dist(n, at)); const p = net.places.map(x => [R.dist(net.nodes[x.node], at), x.name]).sort((x, y) => x[0] - y[0])[0]; return { d, place: p[1], far: p[0] }; }
+const tooFar = s => { if (s.hit.kind !== 'point') return `${s.hit.name} is not near a run or lift.`; const n = nearest(s.hit.at); return `The position ${s.hit.at.join(',')} is ${km(n.d)} from the nearest run or lift in Les 3 Vallées. If this is the person's current location, they are not at the slopes now: ask which village or lift they will start from.`; };
+
 const AREA = { courchevel: 'Courchevel', meribel: 'Méribel', 'les-menuires': 'Les Menuires & Saint-Martin', 'val-thorens': 'Val Thorens', orelle: 'Orelle' };
 const LIFTS = { chairlift: ['chair_lift'], gondola: ['gondola', 'funicular'], cable_car: ['cable_car'], drag_lift: ['platter', 'drag_lift', 'rope_tow'], carpet: ['magic_carpet'] };
 const steep = net.runs.map(() => 0); net.segs.forEach(s => { steep[s.run] = Math.max(steep[s.run], s.pitch); });
@@ -47,7 +58,7 @@ function search(a) {
 
 function travelTimes(a) {
   const from = a.from.map(find), to = a.to?.length ? a.to.map(find) : net.places.map((p, id) => ({ hit: { kind: p.kind, id, name: p.name } })).filter(s => !a.kind || s.hit.kind === a.kind), o = { ...limits(a), max: a.max_colour || 'red' };
-  const T = from.map(f => { const b = R.anchor(f.hit, 'from', f.end); if (!b.length) throw new ToolError(`${f.hit.name} is not near a run or lift.`); return R.explore(b, null, o).time; });
+  const T = from.map(f => { const b = R.anchor(f.hit, 'from', f.end); if (!b.length) throw new ToolError(tooFar(f)); return R.explore(b, null, o).time; });
   const rows = to.map(s => ({ n: s.hit.name + (s.end ? ` (${s.end})` : ''), t: T.map(time => R.anchor(s.hit, 'to', s.end).reduce((m, [v, x]) => Math.min(m, time[v] + x), Infinity) / 60) })).map(r => ({ ...r, max: Math.max(...r.t) })).filter(r => r.max <= (a.within_minutes || 1e9)).sort((x, y) => x.max - y.max);
   const cell = m => m === Infinity ? 'not reachable' : dur(m), names = from.map(f => f.hit.name);
   return rows.length ? `Minutes on skis and lifts, runs up to ${o.max}${from.length > 1 ? `, from ${names.join(' / ')}, best meeting point first (shortest for whoever takes longest)` : ` from ${names[0]}`}:\n` + rows.slice(0, a.limit || 30).map(r => `${r.n}: ${r.t.map(cell).join(' / ')}`).join('\n') : 'Nothing is reachable within that time and those limits.';
@@ -69,14 +80,16 @@ function planRoute(a) {
   const order = Object.keys(RANK), asked = [...Object.keys(need), ...(f.colours || []), ...middle.filter(s => s.ski).map(s => net.runs[s.hit.id].diff).filter(Boolean)], top = asked.reduce((m, c) => RANK[c] > RANK[m] ? c : m, asked.length ? 'blue' : 'red');
   if (a.max_colour && RANK[top] > RANK[a.max_colour] && asked.length) throw new ToolError(`max_colour is ${a.max_colour}, but ${top} runs were asked for.`);
   const lim = limits(a), pick = runFilter(f), goal = { need, needRuns: total, needKm: a.min_ski_km, needDrop: a.min_descent_m, targetKm: a.target_ski_km, maximise, repeats: a.allow_repeats, offPiste: a.include_off_piste, limit, maxLifts: a.max_lifts, pick };
-  let o, opt; for (const max of a.max_colour ? [a.max_colour] : order.slice(RANK[top])) { opt = { ...lim, max }; o = planTour(R, stops, goal, opt); if (o.error !== 'none') { if (!a.max_colour && max !== top) notes.push(`There is no way on ${top} runs or easier, so this uses ${max} runs.`); break; } }
+  let o, opt; for (const max of a.max_colour ? [a.max_colour] : order.slice(RANK[top])) { opt = { ...lim, max }; o = planTour(R, stops, goal, opt); const stuck = !o.error && o.missing.length && hard === Infinity && a.max_lifts === undefined && !a.max_colour && max !== 'black'; // for example a GPS start halfway down a harder run
+    if (o.error !== 'none' && !stuck) { if (!a.max_colour && max !== top) notes.push(`This is not possible on ${top} runs or easier, so it allows ${max} runs on the way.`); break; } }
   if (o.error === 'time') { // the fixed part alone does not fit: say how long it takes
     const free = planTour(R, stops, { ...goal, need: {}, needRuns: 0, needKm: 0, needDrop: 0, targetKm: 0, maximise: null, limit: Infinity, maxLifts: undefined }, opt);
     throw new ToolError(`Not possible within these limits: the quickest way past these stops takes ${dur(o.needs.t / 60)} and ${o.needs.lifts} lifts${free.error === 'time' ? ', and a stop cannot be reached by its arrive_by time' : ''}. Give more time or lifts, or drop a stop.`);
   }
-  if (o.error) throw new ToolError(o.error === 'far' ? 'A position is not near a run or lift in Les 3 Vallées.' : `No route on ${opt.max} runs or easier with these limits. Loosen max_colour, resorts, lift types, steepness or avoid.`);
+  if (o.error) throw new ToolError(o.error === 'far' ? tooFar(stops.find(s => !R.anchor(s.hit, 'from', s.end).length) || from) : `No route on ${opt.max} runs or easier with these limits. Loosen max_colour, resorts, lift types, steepness or avoid.`);
   if (wants && !o.matching) notes.push('No run matches run_filter, so only the connecting route is planned. Loosen the filter.');
   if (o.missing.length) notes.push(`Not fully possible${hard < Infinity || a.max_lifts !== undefined ? ' within the limits' : ''}: ${o.missing.join(', ')} would be needed.`);
+  if (from.hit.kind === 'point') { const n = nearest(from.hit.at); notes.push(`The start is a GPS position ${km(n.d)} from the nearest run or lift, ${km(n.far)} from ${n.place}.${n.d > 300 ? ' That is a long way from the slopes, so check the start with the person.' : ''}`); }
   // Timetable, with pauses between groups of steps
   const breaks = o.stops.filter((s, i) => i && (s.stay || s.notBefore)), closed = [], tally = {}, lines = []; let t = t0, no = 0, ski = {};
   const add = x => lines.push(`${++no}. ${x}`);
@@ -98,6 +111,10 @@ function planRoute(a) {
   const summary = { from: from.hit.name, to: to.hit.name, leave_at: leave, arrive_at: clock(t), minutes: Math.round(t - t0), lifts: o.lifts, ski_km: +(o.ski / 1000).toFixed(1), descent_m: o.drop, hardest: o.hardest, runs_by_colour: tally, app_link: url, notes, steps: lines };
   return { summary, text: [`${end(from)} to ${end(to)}: ${dur(t - t0)}, leave ${leave}, arrive about ${clock(t)}. ${o.lifts} lifts, ${km(o.ski)} of skiing, ${o.drop} m down, hardest ${o.hardest || 'none'}.`, `Different runs of 300 m or more: ${Object.entries(tally).sort((x, y) => (RANK[y[0]] ?? 4) - (RANK[x[0]] ?? 4)).map(([c, n]) => `${n.length} ${c} (${n.join(', ')})`).join('; ') || 'none'}.`, ...lines, ...(notes.length ? ['Notes: ' + notes.join(' ')] : []), `Open on the map${breaks.length ? ' (pauses are not shown there)' : ''}: ${url}`, `Times are estimates that include lift waits. Hours, grooming and status are from ${DATA}; live closures are not known.`].join('\n') };
 }
-const run = { search, plan_route: a => planRoute(a).text, travel_times: travelTimes };
+const run = {
+  search: a => a.near !== undefined && isHere(a.near) ? LOCATE : search(a),
+  plan_route: a => isHere(a.from) ? locateFirst(isHere(a.to) ? { ...a, to: undefined } : a) : planRoute(isHere(a.to) ? { ...a, to: a.from } : a).text,
+  travel_times: a => !a.from?.length || a.from.some(isHere) ? LOCATE : travelTimes(a)
+};
 module.exports = { R, search, travelTimes, planRoute, run, ToolError, AREA, LIFTS };
 if (require.main === module) { const [, , n, j] = process.argv; try { console.log(run[n](JSON.parse(j))); } catch (e) { console.error(e instanceof ToolError ? e.message : e); process.exit(1); } }
