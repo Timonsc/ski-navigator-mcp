@@ -4,34 +4,55 @@ import { z } from 'zod';
 import tools from '../tools.js';
 
 const colour = z.enum(['green', 'blue', 'red', 'black']), readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
-const spot = 'Village, lift, run or summit name; "top of X" or "bottom of X" for a lift or run; or GPS "45.3290,6.5790"';
-const run = f => { try { return f(); } catch (e) { if (!(e instanceof tools.ToolError)) console.error(e); return { content: [{ type: 'text', text: e instanceof tools.ToolError ? e.message : 'The planner failed on this request.' }], isError: true }; } };
+const spot = 'a village, lift, run or summit name; "top of X" or "bottom of X" for a lift or run; or GPS "45.3290,6.5790"', name = z.string().min(1).max(100), time = z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/), num = (a, b) => z.number().min(a).max(b), int = (a, b) => z.number().int().min(a).max(b);
+const resort = z.enum(Object.keys(tools.AREA)), facing = z.array(z.enum(['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']));
+const filter = {
+  colours: z.array(colour).optional(), resorts: z.array(resort).optional().describe('courchevel includes La Tania; les-menuires includes Saint-Martin'), min_length_m: num(0, 10000).optional(), max_length_m: num(0, 10000).optional(),
+  min_steepness: num(0, 150).optional().describe('Percent, on the steepest 100 m. Rough guide: green under 25, blue 25 to 35, red 35 to 45, black 45 and more'), max_steepness: num(0, 150).optional(),
+  min_altitude_m: num(0, 3500).optional().describe('Lowest point of the run, for better snow'), facing: facing.optional().describe('Compass direction the run faces. In winter N, NE and NW keep cold snow; E gets morning sun, S midday sun, W afternoon sun'), groomed_only: z.boolean().optional()
+};
+const limits = {
+  max_colour: colour.optional().describe('Hardest colour allowed anywhere, connections included. Set it whenever the person names a limit or a skill level. If left out, the colours asked for set the limit, or red.'),
+  max_steepness_anywhere: num(10, 150).optional().describe('No run on the way may be steeper than this percentage'), avoid: z.array(name).max(40).optional().describe('Named runs or lifts to avoid, such as closed or crowded ones'),
+  avoid_lift_types: z.array(z.enum(Object.keys(tools.LIFTS))).optional(), only_resorts: z.array(resort).optional().describe('Stay inside these resorts, also for connections'), prefer: z.enum(['fastest', 'easiest', 'lifts']).optional().describe('How to connect stops; lifts means fewest lifts')
+};
+const run = f => { try { return { content: [{ type: 'text', text: f() }] }; } catch (e) { const known = e instanceof tools.ToolError; if (!known) console.error(e); return { content: [{ type: 'text', text: known ? e.message : 'The planner failed on this request.' }], isError: true }; } };
 
 function server() {
-  const s = new McpServer({ name: 'ski-navigator', title: '3 Vallées ski navigator', version: '1.0.0' }, {
-    instructions: 'Plans ski routes in Les 3 Vallées (Courchevel, Méribel, Les Menuires, Saint-Martin, Val Thorens, Orelle). Always use plan_route for a route instead of making one up. Ask for the start only if the person has not said where they are. Give them the map link, and repeat any warning about closing times, off-piste itineraries or closed runs.'
+  const s = new McpServer({ name: 'ski-navigator', title: '3 Vallées ski navigator', version: '2.0.0' }, {
+    instructions: `Plans skiing in Les 3 Vallées (Courchevel, La Tania, Méribel, Les Menuires, Saint-Martin, Val Thorens, Orelle).
+The tools are building blocks. Translate any request, however unusual, into them, and combine several calls when one is not enough:
+- Fixed parts go in plan_route stops, in order, with action, stay and times. Wishes go in min_runs, min_ski_km, maximise and run_filter. Hard limits go in max_colour, max_lifts, time and the avoid options.
+- For wishes that no option covers, use search to pick runs yourself, then pass them to plan_route as stops with action "ski".
+- Groups: use travel_times with several starts to find where to meet, then plan one route each. Mixed levels: plan each person with their own max_colour to the same meeting stop and time.
+- Several days or alternatives: call plan_route once for each, and put runs already skied in avoid for variety.
+- If a call says something is not possible, loosen the least important wish, try again, and tell the person what you changed.
+Never make up runs, lifts or times. Ask where the person starts only if they have not said. Pass the current local time as leave_at if they leave now. Restaurants, weather, snow and live closures are not in the data: say so, and use a named place or GPS point for a lunch stop.
+In the answer, give the map link and repeat warnings about closing times, off-piste itineraries and closed runs. Summarise long routes instead of listing every step.`
   });
   s.registerTool('plan_route', {
-    title: 'Plan a ski route', annotations: readOnly,
-    description: 'Plan a route or a tour on skis, with times, lifts and runs step by step and a link that opens it on the map. For goals such as "at least 3 black runs" use min_runs; for "many blue runs" use favour_colour with a time limit; for "be there in 3 hours" use time_limit_minutes.',
+    title: 'Plan a ski route or tour', annotations: readOnly,
+    description: 'Plans a timed route on skis from any mix of start, end, ordered stops, goals and limits, and returns every lift and run with a map link. Without goals it is the best way there; with goals it adds runs that fit.',
     inputSchema: z.object({
-      from: z.string().max(100).describe(`Start. ${spot}`), to: z.string().max(100).describe('Destination, same forms as from. May equal from for a round trip.'),
-      via: z.array(z.string().max(100)).max(6).optional().describe('Places to pass, in order'),
-      min_runs: z.object({ green: z.number().int().min(0).max(15), blue: z.number().int().min(0).max(15), red: z.number().int().min(0).max(15), black: z.number().int().min(0).max(15) }).partial().optional().describe('Least number of different runs to ski per colour, such as {"black": 3}. Finds the quickest way to do so.'),
-      favour_colour: colour.optional().describe('Ski as much of this colour as fits in the time'),
-      time_limit_minutes: z.number().int().min(5).max(600).optional().describe('Must arrive within this many minutes'),
-      leave_at: z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/).optional().describe('Local start time HH:MM, used to check opening hours. Pass the current time if the person leaves now. Default 09:30.'),
-      arrive_by: z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/).optional().describe('Local deadline HH:MM, instead of time_limit_minutes'),
-      max_colour: colour.optional().describe('Hardest colour allowed anywhere on the way. Set it when the person names a limit. Default: black for a plain route, otherwise the hardest colour asked for (at least blue).'),
-      prefer: z.enum(['fastest', 'easiest', 'lifts']).optional().describe('lifts means fewest lifts'),
-      avoid: z.array(z.string().max(100)).max(30).optional().describe('Runs or lifts to avoid, such as closed ones')
+      from: name.describe(`Start: ${spot}`), to: name.describe('End, same forms. May equal from.'),
+      stops: z.array(z.object({ at: name.describe('Place, lift, run or GPS point'), action: z.enum(['pass', 'ski', 'ride']).optional().describe('ski: do the whole run; ride: take the lift from the bottom; pass (default): just get there'), stay_minutes: int(1, 480).optional().describe('Pause here, for example for lunch or a lesson'), not_before: time.optional().describe('Wait here until this time'), arrive_by: time.optional() })).max(15).optional().describe('Fixed stops, in order'),
+      min_runs: z.object({ green: int(0, 20), blue: int(0, 20), red: int(0, 20), black: int(0, 20), total: int(0, 40) }).partial().optional().describe('At least this many different runs, per colour or in total, that match run_filter'),
+      min_ski_km: num(0, 100).optional().describe('At least this much skiing on matching runs'), min_descent_m: num(0, 20000).optional().describe('At least this much descent on matching runs'), target_ski_km: num(1, 100).optional().describe('About this much skiing, not much more'),
+      maximise: z.enum(['distance', 'vertical', 'variety', 'steepness']).optional().describe('Fill the available time with matching runs. Use with a time or lift limit. "Many blue runs" is variety or distance with run_filter colours ["blue"].'),
+      run_filter: z.object(filter).optional().describe('Which runs count for the goals. Does not limit connecting runs.'), allow_repeats: z.boolean().optional().describe('Allow laps on the same run'), include_off_piste: z.boolean().optional().describe('Also count ungroomed off-piste itineraries. Only if the person asks for them.'),
+      ...limits, max_lifts: int(0, 60).optional(), leave_at: time.optional().describe('Local start time, default 09:30'), arrive_by: time.optional().describe('Latest arrival at the end'), time_limit_minutes: int(5, 720).optional().describe('Longest total time, pauses included')
     })
-  }, a => run(() => { const r = tools.planRoute(a); return { content: [{ type: 'text', text: r.text }] }; }));
-  s.registerTool('search_places', {
+  }, a => run(() => tools.run.plan_route(a)));
+  s.registerTool('search', {
     title: 'Find runs, lifts and places', annotations: readOnly,
-    description: 'Look up villages, summits, lifts and runs by name, with length, height, steepness and opening hours.',
-    inputSchema: z.object({ query: z.string().min(1).max(100), kind: z.enum(['place', 'lift', 'run']).optional(), colour: colour.optional(), limit: z.number().int().min(1).max(30).optional() })
-  }, a => run(() => ({ content: [{ type: 'text', text: tools.searchPlaces(a) }] })));
+    description: 'Find and rank runs, lifts, villages and summits by name or by filter: colour, resort, length, steepness, altitude, direction, grooming, nearness. For questions about the area and for picking runs.',
+    inputSchema: z.object({ query: name.optional().describe('Name to look for. Leave out to list everything that matches the filters.'), kind: z.enum(['place', 'lift', 'run']).optional(), ...filter, near: name.optional().describe(`Sort by distance from ${spot}`), sort: z.enum(['length', 'steepness', 'altitude', 'drop']).optional(), ascending: z.boolean().optional(), limit: int(1, 60).optional() })
+  }, a => run(() => tools.search(a)));
+  s.registerTool('travel_times', {
+    title: 'Compare travel times', annotations: readOnly,
+    description: 'Time on skis and lifts from one or more starts to many destinations. For "what can I reach in an hour", "which is closest" and "where should we meet".',
+    inputSchema: z.object({ from: z.array(name).min(1).max(6).describe('One start for each person or option'), to: z.array(name).max(40).optional().describe('Destinations. Leave out for all villages and summits.'), kind: z.enum(['village', 'summit', 'place']).optional(), within_minutes: int(1, 720).optional(), ...limits, limit: int(1, 60).optional() })
+  }, a => run(() => tools.travelTimes(a)));
   return s;
 }
 const handler = createMcpHandler(server);

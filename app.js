@@ -36,8 +36,8 @@ function combo(id) {
   ul.addEventListener('pointerdown', e => { const li = e.target.closest('li'); if (li) { e.preventDefault(); take(hits[+li.dataset.i]); } });
 }
 combo('from'); combo('to');
-const sync = () => { $('from').value = label(S.from); $('to').value = label(S.to); $('chips').innerHTML = S.vias.map((v, i) => `<button type="button" data-via="${i}">${v.ski ? 'Ski' : 'Via'} ${esc(label(v))} ×</button>`).join('') + [...S.avoid].map(([k, n]) => `<button type="button" data-av="${esc(k)}">Avoiding ${esc(n)} ×</button>`).join(''); };
-$('chips').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.av) S.avoid.delete(b.dataset.av); else S.vias.splice(+b.dataset.via, 1); sync(); plan(); });
+const sync = () => { $('from').value = label(S.from); $('to').value = label(S.to); $('chips').innerHTML = S.vias.map((v, i) => `<button type="button" data-via="${i}">${v.ski ? 'Ski' : v.ride ? 'Ride' : 'Via'} ${esc(label(v))} ×</button>`).join('') + [...S.avoid].map(([k, n]) => `<button type="button" data-av="${esc(k)}">Avoiding ${esc(n)} ×</button>`).join('') + (S.limits ? '<button type="button" data-lim="1">Extra limits from the link ×</button>' : ''); };
+$('chips').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.lim) S.limits = null; else if (b.dataset.av) S.avoid.delete(b.dataset.av); else S.vias.splice(+b.dataset.via, 1); sync(); plan(); });
 $('swap').addEventListener('click', () => { [S.from, S.to] = [S.to, S.from]; S.vias.reverse(); stopWatch(); sync(); plan(); });
 
 // ---------- location
@@ -99,7 +99,7 @@ if (inClaude) {
 function plan(quiet) {
   optSum(); if (!R || !S.from || !S.to) return;
   try { localStorage.setItem('tv-opts', JSON.stringify({ max: S.max, prefer: S.prefer })); } catch {}
-  const o = R.route([S.from, ...S.vias, S.to], { max: S.max, prefer: S.prefer, avoid: new Set(S.avoid.keys()) });
+  const o = R.route([S.from, ...S.vias, S.to], { max: S.max, prefer: S.prefer, avoid: new Set(S.avoid.keys()), ...S.limits });
   if (o.error) {
     last = null; routeLayer.clearLayers(); const next = { green: 'blue', blue: 'red', red: 'black' }[S.max];
     $('result').innerHTML = o.error === 'far' ? '<p>That start is too far from any run or lift. Pick a point closer to the slopes.</p>' : `<p>There is no route from ${esc(label(S.from))} to ${esc(label(S.to))} ${S.max === 'black' ? 'with these choices' : `on ${S.max} runs or easier`}.</p>${next ? `<button type="button" id="harder">Allow ${next} runs</button>` : ''}`;
@@ -195,14 +195,16 @@ function buildMap(contours) {
 function picked(ll) { S.pick = null; document.body.classList.remove('pick'); say(''); S.from = point(ll.lat, ll.lng, 'Chosen point'); showMe(ll.lat, ll.lng); sync(); plan(); }
 
 // ---------- start
-const state = () => ({ from: S.from, to: S.to, vias: S.vias, max: S.max, prefer: S.prefer, avoid: [...S.avoid], leave: $('leave').value, q: $('q').value });
+const state = () => ({ from: S.from, to: S.to, vias: S.vias, max: S.max, prefer: S.prefer, avoid: [...S.avoid], limits: S.limits, leave: $('leave').value, q: $('q').value });
 async function start(d) {
   try {
     const [net, con] = await Promise.all(['data/network.json', 'data/contours.json'].map(u => fetch(u).then(r => { if (!r.ok) throw Error(u); return r.json(); })));
     R = SkiRouter.create(net); buildMap(con);
     const u = new URLSearchParams(location.search), a = R.decode(u.get('from')), b = R.decode(u.get('to')); // a route shared as a link
-    if (a && b && !d.from) d = { from: a, to: b, vias: (u.get('via') || '').split('_').map(R.decode).filter(Boolean), max: COL[u.get('max')] ? u.get('max') : 'black', prefer: ['easiest', 'lifts'].includes(u.get('prefer')) ? u.get('prefer') : 'fastest', leave: /^\d\d:\d\d$/.test(u.get('leave') || '') ? u.get('leave') : '' };
-    const f = q => ({ hit: R.search(q, 1)[0] }); S.from = d.from || f('Val Thorens'); S.to = d.to || f('Courchevel 1850'); S.vias = d.vias || []; S.avoid = new Map(d.avoid || []);
+    if (a && b && !d.from) d = { from: a, to: b, vias: (u.get('via') || '').split('_').map(R.decode).filter(Boolean), max: COL[u.get('max')] ? u.get('max') : 'black', prefer: ['easiest', 'lifts'].includes(u.get('prefer')) ? u.get('prefer') : 'fastest', leave: /^\d\d:\d\d$/.test(u.get('leave') || '') ? u.get('leave') : '',
+      avoid: (u.get('avoid') || '').split('_').map(k => [k, /^(run|lift)(\d+)$/.exec(k)]).filter(([, m]) => m && net[m[1] + 's'][m[2]]).map(([k, m]) => [k, net[m[1] + 's'][m[2]].name || 'unnamed ' + m[1]]),
+      limits: u.get('nolift') || u.get('in') || +u.get('steep') ? { noTypes: (u.get('nolift') || '').split('_').filter(Boolean), resorts: (u.get('in') || '').split('_').filter(Boolean), steep: +u.get('steep') || 0 } : null };
+    const f = q => ({ hit: R.search(q, 1)[0] }); S.from = d.from || f('Val Thorens'); S.to = d.to || f('Courchevel 1850'); S.vias = d.vias || []; S.avoid = new Map(d.avoid || []); S.limits = d.limits || null;
     if (d.max) setOpt('max', d.max); if (d.prefer) setOpt('prefer', d.prefer); if (d.leave) $('leave').value = d.leave; if (d.q) $('q').value = d.q;
     sync(); plan();
   } catch (e) { console.error(e); $('result').innerHTML = '<p>The slope data did not load. Check your connection and reload the page.</p>'; }

@@ -1,65 +1,78 @@
-/* Plans tours with goals on top of router.js: "at least 3 black runs", "many blue runs within 3 hours". */
-const RANK = { green: 0, blue: 1, red: 2, black: 3 }, COLOURS = Object.keys(RANK);
-const MIN_LEN = 300; // a run counts from this many metres of descent
-
-// Small seeded generator, so that the same question gives the same plan
+/* Plans tours on top of router.js from any mix of goals, limits, fixed stops and times.
+   stops: [start, ...fixed stops in order, end]; a stop may have stay, notBefore and by (seconds after the start), ski (whole run) or ride (whole lift)
+   goal: need {black: 3}, needRuns, needKm, needDrop, maximise 'distance' | 'vertical' | 'variety' | 'steepness', repeats,
+         run filter pick(id, run, descent), limit in seconds, maxLifts, targetKm
+   o: network limits for router.js (max, avoid, noTypes, resorts, steep, prefer) */
+const RANK = { green: 0, blue: 1, red: 2, black: 3 }, MIN_LEN = 300;
 const random = seed => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
-/* goal: { need: {black: 3}, favour: 'blue', minutes: 180, max: 'black', prefer, avoid: Set } */
-function planTour(R, from, to, goal, vias = []) {
-  const { net } = R, need = goal.need || {}, favour = goal.favour, limit = goal.minutes ? goal.minutes * 60 : Infinity;
-  const asked = [...Object.keys(need).filter(c => need[c] > 0), ...(favour ? [favour] : [])];
-  const max = goal.max || asked.reduce((m, c) => RANK[c] > RANK[m] ? c : m, 'blue'), o = { max, prefer: goal.prefer, avoid: goal.avoid };
-  if (asked.some(c => RANK[c] > RANK[max])) return { error: 'colour', max };
-  const begin = R.anchor(from.hit, 'from', from.end), finish = R.anchor(to.hit, 'to', to.end);
-  if (!begin.length || !finish.length) return { error: 'far' };
-  const T0 = R.explore(begin, null, o).time, home = time => finish.reduce((m, [v, c]) => Math.min(m, time[v] + c), Infinity);
-  const direct = home(T0);
-  if (direct === Infinity && !vias.length) return { error: 'none', max };
-  // Candidate runs: one full descent for each named run in a wanted colour
-  const names = new Set(), pool = [];
-  net.runs.forEach((r, id) => {
-    if (!r.name || r.free || !asked.includes(r.diff) || goal.avoid?.has('run' + id) || /off season/i.test(r.status || '')) return;
-    const d = R.descent(id); if (!d || d.len < MIN_LEN || d.sec + T0[d.start] > limit || d.path.some(([, e]) => e.diff && RANK[e.diff] > RANK[max])) return;
-    pool.push({ id, name: r.name + '|' + r.resort, diff: r.diff, d });
+function planTour(R, stops, goal, o) {
+  const { net } = R, need = goal.need || {}, limit = goal.limit || Infinity, maxLifts = goal.maxLifts ?? Infinity, colours = Object.keys(need).filter(c => need[c] > 0);
+  const from = stops[0], to = stops[stops.length - 1], begin = R.anchor(from.hit, 'from', from.end);
+  if (!begin.length) return { error: 'far' };
+  const mk = (s, i) => { const f = R.forced(s); return { fixed: true, order: i, stop: s, d: f, top: f ? [[f.start, 0]] : R.anchor(s.hit, 'to', s.end), sec: f ? f.sec : 0, len: f?.len || 0, drop: f?.drop || 0, rides: f?.lift ? 1 : 0, diff: s.ski ? net.runs[s.hit.id].diff : null, id: s.ski ? s.hit.id : null, out: f ? [[f.end, 0]] : null }; };
+  const fixed = stops.slice(1).map(mk), last = fixed[fixed.length - 1]; if (fixed.some(f => !f.top.length)) return { error: 'far' };
+  const row = x => R.explore(x.out || x.top, null, o), R0 = R.explore(begin, null, o); fixed.slice(0, -1).forEach(f => f.row = row(f));
+  const hop = (r, c) => { let b = Infinity, v = -1; for (const [n, x] of c.top) if (r.time[n] + x < b) { b = r.time[n] + x; v = n; } return b === Infinity ? null : [b, r.rides[v]]; };
+  // Candidate runs that match the filter
+  const wants = goal.maximise || goal.needRuns || goal.needKm || goal.needDrop || goal.targetKm, names = new Set(fixed.filter(f => f.id !== null).map(f => net.runs[f.id].name + net.runs[f.id].resort)), pool = [];
+  if (wants || colours.length) net.runs.forEach((r, id) => {
+    if (!r.name || (r.free && !goal.offPiste) || (o.avoid && o.avoid.has('run' + id)) || /off season/i.test(r.status || '') || (o.resorts?.length && !o.resorts.includes(r.resort))) return;
+    const d = R.descent(id); if (!d || d.len < MIN_LEN || R0.time[d.start] + d.sec > limit) return;
+    if (d.path.some(([, e]) => (e.diff && RANK[e.diff] > RANK[o.max || 'black']) || (o.steep && e.seg !== undefined && net.segs[e.seg].pitch > o.steep)) || !goal.pick(id, r, d)) return;
+    pool.push({ id, key: r.name + r.resort, diff: r.diff, d, top: [[d.start, 0]], out: [[d.end, 0]], sec: d.sec, len: d.len, drop: d.drop, rides: 0 });
   });
-  const worth = c => c.d.len / (1200 + T0[c.d.start]); // long runs close to the start first
-  const cands = asked.filter((c, i) => asked.indexOf(c) === i).flatMap(c => pool.filter(x => x.diff === c).sort((a, b) => worth(b) - worth(a)).slice(0, 70)).filter(c => !names.has(c.name) && names.add(c.name));
-  const fixed = vias.map((v, i) => ({ fixed: true, order: i, stop: v, top: R.anchor(v.hit, 'to', v.end), d: { sec: 0, len: 0 } }));
-  const all = [...cands, ...fixed];
-  all.forEach(c => { const t = R.explore(c.fixed ? c.top.slice(0, 1).map(([v]) => [v, 0]) : [[c.d.end, 0]], null, o).time; c.row = t; c.home = home(t); });
-  const arrive = (time, c) => c.fixed ? c.top.reduce((m, [v, x]) => Math.min(m, time[v] + x), Infinity) : time[c.d.start];
-  const total = seq => { let t = 0, time = T0; for (const c of seq) { t += arrive(time, c) + c.d.sec; time = c.row; } return t + (seq.length ? seq[seq.length - 1].home : direct); };
-  const count = (seq, k) => seq.reduce((n, c) => n + (c.diff === k), 0);
-  const score = (seq, t) => 1e7 * Object.keys(need).reduce((s, k) => s + Math.min(need[k], count(seq, k)), 0) + (favour ? seq.reduce((s, c) => s + (c.diff === favour ? c.d.len : 0), 0) - t / 100 : -t);
-  const place = (seq, c) => { // cheapest position for c
-    let best = null; const lo = c.fixed ? seq.findLastIndex(x => x.fixed && x.order < c.order) + 1 : 0, after = c.fixed ? seq.findIndex(x => x.fixed && x.order > c.order) : -1, hi = after < 0 ? seq.length : after;
-    for (let i = lo; i <= hi; i++) { const s = [...seq.slice(0, i), c, ...seq.slice(i)], t = total(s); if (t < Infinity && (!best || t < best.t)) best = { s, t }; } return best;
+  const steep = c => c.steep ??= Math.max(0, ...net.segs.filter(s => s.run === c.id).map(s => s.pitch));
+  const value = c => goal.maximise === 'vertical' ? c.drop * 6 : goal.maximise === 'variety' ? 1000 : goal.maximise === 'steepness' ? c.drop * steep(c) / 8 : c.len;
+  const worth = c => value(c) / (1200 + R0.time[c.d.start]); pool.sort((a, b) => worth(b) - worth(a));
+  const cands = []; const cap = wants ? 80 : 0, per = {}; pool.forEach(c => { if (names.has(c.key)) return; per[c.diff] = (per[c.diff] || 0) + 1; if (cands.length < cap || (colours.includes(c.diff) && per[c.diff] <= 60)) { names.add(c.key); cands.push(c); } });
+  cands.forEach(c => { c.row = row(c); });
+  // Walk through a sequence: null when a deadline, the time limit or the lift limit is broken
+  const walk = (seq, hard = true) => {
+    let t = 0, lifts = 0, r = R0, waited = 0;
+    for (const c of seq) {
+      const h = hop(r, c); if (!h) return null; t += h[0]; lifts += h[1] + c.rides;
+      const s = c.stop; if (s) { if (s.notBefore && t < s.notBefore) { waited += s.notBefore - t; t = s.notBefore; } if (hard && s.by && t > s.by) return null; t += s.stay || 0; }
+      t += c.sec; r = c.row;
+    }
+    return hard && (t > limit || lifts > maxLifts) ? null : { t, lifts, waited };
   };
+  const sum = (seq, k) => seq.reduce((s, c) => s + c[k], 0), count = (seq, k) => seq.reduce((n, c) => n + (c.diff === k), 0), runs = seq => seq.filter(c => c.diff !== null).length;
+  const open = seq => ({ colours: colours.filter(k => count(seq, k) < need[k]), runs: (goal.needRuns || 0) > runs(seq), km: (goal.needKm || 0) * 1000 > sum(seq, 'len'), drop: (goal.needDrop || 0) > sum(seq, 'drop') });
+  const score = seq => {
+    const w = walk(seq); if (!w) return -Infinity; let s = 0;
+    for (const k of colours) s += Math.min(need[k], count(seq, k)) / need[k]; if (goal.needRuns) s += Math.min(1, runs(seq) / goal.needRuns); if (goal.needKm) s += Math.min(1, sum(seq, 'len') / 1000 / goal.needKm); if (goal.needDrop) s += Math.min(1, sum(seq, 'drop') / goal.needDrop);
+    if (goal.targetKm) return s * 1e7 - Math.abs(sum(seq, 'len') - goal.targetKm * 1000) * 3 - w.t;
+    return s * 1e7 + (goal.maximise ? seq.reduce((v, c) => v + (c.diff !== null && !c.fixed ? value(c) : 0), 0) - w.t / 100 - w.waited / 2 : -w.t);
+  };
+  const place = (seq, c) => { let best = null; for (let i = 0; i < seq.length; i++) { if (goal.repeats && (seq[i] === c || seq[i - 1] === c) && cands.length > 3) continue; const s = [...seq.slice(0, i), c, ...seq.slice(i)], w = walk(s); if (w && (!best || w.t - w.waited < best.w.t - best.w.waited)) best = { s, w }; } return best; };
   const grow = (seq, rnd) => {
-    let t = total(seq);
+    let w = walk(seq); if (!w) return seq;
     for (;;) {
-      let pick = null; const open = Object.keys(need).filter(k => count(seq, k) < need[k]);
+      const n = open(seq), any = n.colours.length || n.runs || n.km || n.drop; let pick = null;
+      if (!any && !goal.maximise && !(goal.targetKm && sum(seq, 'len') < goal.targetKm * 1000 - 400)) return seq;
       for (const c of cands) {
-        if (seq.includes(c)) continue; const wanted = open.includes(c.diff);
-        if (!wanted && (open.length || c.diff !== favour)) continue;
-        const p = place(seq, c); if (!p || p.t > limit) continue;
-        const extra = Math.max(20, t === Infinity ? p.t : p.t - t), v = (wanted ? 1 : c.d.len) / extra * (rnd ? .6 + .8 * rnd() : 1);
-        if (!pick || v > pick.v) pick = { v, ...p };
+        if (!goal.repeats && seq.includes(c)) continue;
+        const gain = n.colours.length ? (n.colours.includes(c.diff) ? 1000 : 0) : n.runs ? 1000 : n.km || goal.targetKm ? c.len : n.drop ? c.drop * 6 : value(c); if (!gain) continue;
+        const p = place(seq, c); if (!p) continue;
+        const v = gain / Math.max(20, p.w.t - p.w.waited - w.t + w.waited) * (goal.repeats && seq.includes(c) ? .7 : 1) * (rnd ? .6 + .8 * rnd() : 1); if (!pick || v > pick.v) pick = { v, ...p };
       }
-      if (!pick) return seq; seq = pick.s; t = pick.t;
+      if (!pick) return seq; seq = pick.s; w = pick.w; if (seq.length > 60) return seq;
     }
   };
-  let seq = []; for (const f of fixed) { const p = place(seq, f); if (!p) return { error: 'none', max }; seq = p.s; }
-  const base = seq; let best = grow(base), bs = score(best, total(best)); const rnd = random(7), stop = Date.now() + (goal.effort || 1200);
-  let cur = best, cs = bs;
-  for (let i = 0; i < 400 && Date.now() < stop; i++) { // take out a few runs, refill, keep improvements
-    const loose = cur.filter(c => !c.fixed), k = 1 + Math.floor(rnd() * Math.max(1, loose.length * .5)), out = new Set(); while (out.size < Math.min(k, loose.length)) out.add(loose[Math.floor(rnd() * loose.length)]);
-    const s = grow(cur.filter(c => !out.has(c)), rnd), v = score(s, total(s)); if (v >= cs) { cur = s; cs = v; } if (v > bs) { best = s; bs = v; } if (i % 60 === 59) { cur = grow(base, rnd); cs = score(cur, total(cur)); }
+  const base = fixed;
+  if (!walk(base, false)) return { error: 'none' };
+  if (!walk(base)) return { error: 'time', needs: walk(base, false) };
+  let best = grow(base), bs = score(best);
+  if (cands.length) {
+    const rnd = random(7), stop = Date.now() + (goal.effort || 1200); let cur = best, cs = bs;
+    for (let i = 0; i < 400 && Date.now() < stop; i++) { // take out a few runs, refill, keep improvements
+      const loose = cur.map((c, j) => c.fixed ? -1 : j).filter(j => j >= 0), k = 1 + Math.floor(rnd() * Math.max(1, loose.length * .5)), out = new Set(); while (out.size < Math.min(k, loose.length)) out.add(loose[Math.floor(rnd() * loose.length)]);
+      const s = grow(cur.filter((c, j) => !out.has(j)), rnd), v = score(s); if (v >= cs) { cur = s; cs = v; } if (v > bs) { best = s; bs = v; } if (i % 60 === 59) { cur = grow(base, rnd); cs = score(cur); }
+    }
   }
-  const stops = [from, ...best.map(c => c.fixed ? c.stop : { hit: { kind: 'run', id: c.id, name: net.runs[c.id].name }, ski: true }), to];
-  const r = R.route(stops, o); if (r.error) return { error: r.error, max };
-  const missing = Object.keys(need).filter(k => count(best, k) < need[k]).map(k => `${need[k] - count(best, k)} more ${k}`);
-  return { ...r, stops, options: o, direct: direct / 60, chosen: best.filter(c => !c.fixed).map(c => ({ id: c.id, name: net.runs[c.id].name, diff: c.diff, len: c.d.len, drop: c.d.drop })), missing, late: goal.minutes && r.min > goal.minutes ? Math.round(r.min - goal.minutes) : 0 };
+  const all = [from, ...best.map(c => c.fixed ? c.stop : { hit: { kind: 'run', id: c.id, name: net.runs[c.id].name }, ski: true })], r = R.route(all, o); if (r.error) return { error: r.error };
+  const n = open(best), missing = [...n.colours.map(k => `${need[k] - count(best, k)} more ${k} run(s)`), ...(n.runs ? [`${goal.needRuns - runs(best)} more run(s)`] : []), ...(n.km ? [`${(goal.needKm - sum(best, 'len') / 1000).toFixed(1)} km more`] : []), ...(n.drop ? [`${goal.needDrop - sum(best, 'drop')} m more descent`] : [])];
+  return { ...r, stops: all, matching: pool.length, missing };
 }
-module.exports = { planTour, RANK, COLOURS };
+module.exports = { planTour, RANK };
