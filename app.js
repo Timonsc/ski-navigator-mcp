@@ -166,7 +166,7 @@ function info(kind, id, at) {
 }
 function labels(contours) {
   const N = R.net, c = []; let shown = [];
-  N.places.forEach(p => c.push({ t: p.name.replace(/ \(.*\)/, ''), at: N.nodes[p.node], k: p.kind === 'village' ? 'v' : 's', z: p.kind === 'village' ? 10 : 11 }));
+  N.places.filter(p => p.kind !== 'peak').forEach(p => c.push({ t: p.name.replace(/ \(.*\)/, ''), at: N.nodes[p.node], k: p.kind === 'village' ? 'v' : p.kind === 'summit' ? 's' : '', z: { village: 10, summit: 11, place: 12 }[p.kind] || 14 }));
   const long = {}; N.segs.forEach(s => { if (N.runs[s.run].name && (!long[s.run] || s.len > long[s.run].len)) long[s.run] = s; });
   N.lifts.forEach(l => { const a = l.pts[0], b = l.pts[l.pts.length - 1]; if (l.name && l.len > 300) c.push({ t: l.name, at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], k: '', z: 13 }); });
   Object.values(long).sort((a, b) => b.len - a.len).forEach(s => c.push({ t: N.runs[s.run].name, at: N.nodes[s.n[s.n.length >> 1]], k: s.diff || '', z: 13 }));

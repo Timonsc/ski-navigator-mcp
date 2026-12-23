@@ -12,6 +12,7 @@ class ToolError extends Error {}
 function find(q) {
   const at = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/.exec(q);
   if (at) return { hit: { kind: 'point', at: [+at[1], +at[2]], name: 'GPS position' } };
+  const whole = R.named(q); if (whole) return { hit: whole };
   let end; const name = q.replace(/^\s*(?:the\s+)?(top|bottom)\s+(?:station\s+)?(?:of\s+)?/i, (m, w) => { end = w.toLowerCase(); return ''; });
   const hits = R.search(name, 4); if (!hits.length || hits[0].score < 50) throw new ToolError(`No place, lift or run called "${q}". Use search to find the right name.`);
   return { hit: hits[0], end };
@@ -25,7 +26,7 @@ function locateFirst(a) {
   const url = R.link([{ hit: { kind: 'here' } }, ...(a.stops || []).map(stop), a.to ? find(a.to) : { hit: { kind: 'here' } }], { ...limits(a), max: a.max_colour || 'red', leave: a.leave_at }, APP);
   return `${LOCATE}\nOnly if you have no location tool, or it fails or is refused: ask for the nearest village or lift, and give this link, which starts from the phone's own GPS: ${url}\nThe link plans the way past the fixed stops, without goals such as a number of runs.`;
 }
-function nearest(at) { let d = Infinity; for (const n of net.nodes) d = Math.min(d, R.dist(n, at)); const p = net.places.map(x => [R.dist(net.nodes[x.node], at), x.name]).sort((x, y) => x[0] - y[0])[0]; return { d, place: p[1], far: p[0] }; }
+function nearest(at) { let d = Infinity; for (const n of net.nodes) d = Math.min(d, R.dist(n, at)); const p = net.places.filter(x => !['peak', 'restaurant'].includes(x.kind)).map(x => [R.dist(net.nodes[x.node], at), x.name]).sort((x, y) => x[0] - y[0])[0]; return { d, place: p[1], far: p[0] }; }
 const tooFar = s => { if (s.hit.kind !== 'point') return `${s.hit.name} is not near a run or lift.`; const n = nearest(s.hit.at); return `The position ${s.hit.at.join(',')} is ${km(n.d)} from the nearest run or lift in Les 3 Vallées. If this is the person's current location, they are not at the slopes now: ask which village or lift they will start from.`; };
 
 const AREA = { courchevel: 'Courchevel', meribel: 'Méribel', 'les-menuires': 'Les Menuires & Saint-Martin', 'val-thorens': 'Val Thorens', orelle: 'Orelle' };
@@ -40,7 +41,7 @@ function runFilter(f = {}) {
   return (id, r, d) => !((f.colours?.length && !f.colours.includes(r.diff)) || (areas?.length && !areas.includes(r.resort)) || (f.min_length_m && !(d && d.len >= f.min_length_m)) || (f.max_length_m && !(d && d.len <= f.max_length_m))
     || (f.min_steepness && steep[id] < f.min_steepness) || (f.max_steepness && steep[id] > f.max_steepness) || (f.min_altitude_m && !(d && low(d) >= f.min_altitude_m)) || (f.facing?.length && !f.facing.includes(r.faces)) || (f.groomed_only && !r.groomed));
 }
-const limits = a => ({ prefer: a.prefer, noTypes: (a.avoid_lift_types || []).flatMap(t => LIFTS[t]), resorts: (a.only_resorts || []).map(r => AREA[r]), steep: a.max_steepness_anywhere, avoid: new Set((a.avoid || []).map(q => { const { hit } = find(q); if (!['lift', 'run'].includes(hit.kind)) throw new ToolError(`"${q}" is a place. Only runs and lifts can be avoided.`); return hit.kind + hit.id; })) });
+const limits = a => ({ prefer: a.prefer, noTypes: (a.avoid_lift_types || []).flatMap(t => LIFTS[t]), resorts: (a.only_resorts || []).map(r => AREA[r]), steep: a.max_steepness_anywhere, avoid: new Set((a.avoid || []).map(q => { const hit = R.search(q, 200).find(h => ['lift', 'run'].includes(h.kind) && h.score >= 50); if (!hit) throw new ToolError(`No run or lift called "${q}". Only runs and lifts can be avoided.`); return hit.kind + hit.id; })) });
 
 function search(a) {
   const { query, kind, limit = 15 } = a, pick = runFilter(a), runOnly = ['colours', 'min_length_m', 'max_length_m', 'min_steepness', 'max_steepness', 'min_altitude_m', 'facing', 'groomed_only'].some(k => a[k] !== undefined), areas = a.resorts?.map(r => AREA[r]);
@@ -49,7 +50,7 @@ function search(a) {
   hits = hits.filter(h => (!kind || (kind === 'place' ? !['lift', 'run'].includes(h.kind) : h.kind === kind)) && (!runOnly || h.kind === 'run')).map(h => {
     if (h.kind === 'lift') { const l = net.lifts[h.id]; if (areas && !areas.includes(l.resort)) return; return { h, len: l.len, steep: 0, alt: l.top, drop: l.top - l.bottom, pos: l.pts[0], t: `${h.name} (${h.sub}): ${km(l.len)}, ${l.bottom} to ${l.top} m, about ${dur(l.mins)}${l.hours ? `, open ${l.hours.replace(' ', '-')}` : ''}${flag(l)}` }; }
     if (h.kind === 'run') { const r = net.runs[h.id], d = R.descent(h.id); if (!pick(h.id, r, d)) return; return { h, len: d?.len || 0, steep: steep[h.id], alt: d ? net.nodes[d.start][2] : 0, drop: d?.drop || 0, pos: net.nodes[R.runTop[h.id]], t: `${h.name} (${r.free ? `Off-piste itinerary, ${r.resort}` : h.sub}): ${d ? `${km(d.len)}, ${net.nodes[d.start][2]} to ${low(d)} m, ${d.drop} m drop` : 'no full descent mapped'}${steep[h.id] ? `, steepest 100 m about ${steep[h.id]}%` : ''}${r.faces ? `, faces ${r.faces}` : ''}${r.groomed === 1 ? ', groomed' : r.groomed === 0 ? ', not groomed' : ''}${r.hours ? `, open ${r.hours.replace(' ', '-')}` : ''}${flag(r)}` }; }
-    const n = net.nodes[net.places[h.id].node]; return areas ? null : { h, len: 0, steep: 0, alt: n[2], drop: 0, pos: n, t: `${h.name} (${h.sub}), ${n[2]} m` };
+    const p = net.places[h.id], q = net.nodes[p.node], n = [q[0], q[1], p.ele || q[2]]; return areas ? null : { h, len: 0, steep: 0, alt: n[2], drop: 0, pos: n, t: `${h.name} (${h.sub}), ${n[2]} m` };
   }).filter(Boolean);
   if (spot) { hits.forEach(x => { x.far = R.dist(x.pos, spot); x.t += `, ${km(x.far)} away as the crow flies`; }); if (!a.sort) hits.sort((x, y) => x.far - y.far); }
   const key = { length: 'len', steepness: 'steep', altitude: 'alt', drop: 'drop' }[a.sort]; if (key) hits.sort((x, y) => (y[key] - x[key]) * (a.ascending ? -1 : 1));
@@ -90,7 +91,7 @@ const nameOf = s => s.hit.name + (s.end ? ` (${s.end})` : '');
 const placeStop = p => ({ hit: { kind: p.kind, id: net.places.indexOf(p), name: p.name } });
 
 function travelTimes(a) {
-  const w = when(a), from = a.from.map(find), to = a.to?.length ? a.to.map(find) : net.places.filter(p => !a.kind || p.kind === a.kind).map(placeStop), o = network(a, w, a.max_colour || 'red');
+  const w = when(a), from = a.from.map(find), to = a.to?.length ? a.to.map(find) : net.places.filter(p => a.kind ? p.kind === a.kind : ['village', 'summit'].includes(p.kind)).map(placeStop), o = network(a, w, a.max_colour || 'red');
   const T = from.map(f => { const b = R.anchor(f.hit, 'from', f.end); if (!b.length) throw new ToolError(tooFar(f)); return R.explore(b, null, o).time; });
   const rows = to.map(s => ({ name: nameOf(s), minutes: T.map(time => { const m = R.anchor(s.hit, 'to', s.end).reduce((m, [v, x]) => Math.min(m, time[v] + x), Infinity) / 60; return m === Infinity ? null : Math.ceil(m); }) })).map(r => ({ ...r, max: r.minutes.includes(null) ? Infinity : Math.max(...r.minutes) })).filter(r => r.max <= (a.within_minutes || Infinity)).sort((x, y) => x.max - y.max).slice(0, a.limit || 30);
   const names = from.map(nameOf), policy = { avoid: 'Closed runs and lifts are avoided.', warn: 'Closed runs and lifts are NOT avoided.', ignore: 'Closed runs and lifts are not avoided.' }[w.policy];

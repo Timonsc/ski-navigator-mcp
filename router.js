@@ -7,7 +7,8 @@
   const SPEED = { green: 4, blue: 5, red: 5, black: 3 };
   const TYPE = { chair_lift: 'Chairlift', gondola: 'Gondola', cable_car: 'Cable car', platter: 'Drag lift', drag_lift: 'Drag lift', magic_carpet: 'Moving carpet', rope_tow: 'Rope tow', funicular: 'Funicular' };
   const norm = s => String(s).toLowerCase().replace(/œ/g, 'oe').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .replace(/\bst\b/g, 'saint').replace(/[^a-z0-9]+/g, ' ').trim();
+    .replace(/\bste?\b/g, 'saint').replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\b(deux|two|twee|zwei)\b/g, '2').replace(/\b(trois|three|drie|drei)\b/g, '3').replace(/\b(vallee|valley|valleys|vallei|valleien|dalen|taler)\b/g, 'vallees').trim();
   const STOP = /\b(the|a|le|la|les|l|de|du|des|d|het|der|die|das|piste|pistes|slope|run|trail|lift|chairlift|chair|gondola|cable car|telesiege|telecabine|teleski|funitel|village|dorp|afdaling|stoeltjeslift)\b/g;
   const bare = s => norm(s).replace(STOP, ' ').replace(/\s+/g, ' ').trim() || norm(s);
   function lev(a, b) {
@@ -58,18 +59,20 @@
 
     // Search index
     const index = [];
-    places.forEach((p, i) => index.push({ kind: p.kind, id: i, name: p.name, keys: [p.name, ...p.alias], sub: p.kind === 'village' ? 'Village' : p.kind === 'summit' ? 'Summit' : 'Place' }));
-    lifts.forEach((l, i) => l.name && index.push({ kind: 'lift', id: i, name: l.name, keys: [l.name, l.official || l.name], sub: `${TYPE[l.type]}, ${l.resort}`, resort: l.resort }));
+    places.forEach((p, i) => index.push({ kind: p.kind, id: i, name: p.name, keys: [p.name, ...p.alias], sub: { village: 'Village', summit: 'Summit', restaurant: 'Restaurant', peak: 'No lift to it, so the closest point on the slopes' }[p.kind] || 'Place' }));
+    lifts.forEach((l, i) => l.name && index.push({ kind: 'lift', id: i, name: l.name, keys: [l.name, l.official || l.name, ...(l.code ? [l.code] : [])], sub: `${TYPE[l.type]}, ${l.resort}`, resort: l.resort }));
     runs.forEach((r, i) => r.name && runTop[i] !== null && index.push({ kind: 'run', id: i, name: r.name, keys: [r.name, r.official || r.name], sub: `${r.diff ? r.diff[0].toUpperCase() + r.diff.slice(1) + ' run' : 'Run'}, ${r.resort}`, resort: r.resort, diff: r.diff }));
     index.forEach(x => { x.full = [...new Set(x.keys.map(norm))]; x.bare = [...new Set(x.keys.map(bare))]; });
-    const PRI = { village: 9, summit: 6, place: 6, lift: 3, run: 0 };
+    const PRI = { village: 9, summit: 6, place: 6, peak: 4, restaurant: 2, lift: 3, run: 0 };
 
     function search(q, limit = 8) {
       const wantLift = /\b(lift|chair|chairlift|gondola|telesiege|telecabine|funitel|cable car|stoeltjeslift)\b/.test(norm(q)), wantRun = /\b(run|slope|piste|trail|afdaling)\b/.test(norm(q));
       const f = norm(q), b = bare(q); if (!f) return [];
+      // "Sommet de la Saulire", "Vizelle peak", "restaurant Cap Horn": also look without the word for the kind of place
+      const KIND = /\b(sommet|summit|peak|top|pic|gipfel|piek|bergtop|restaurant|resto|refuge|hutte?|berghut)\b/g, wantFood = /\b(restaurant|resto|refuge|hutte?|berghut)\b/.test(f), rest = f.replace(KIND, ' ').replace(/\b(of|van)\b/g, ' ').replace(/\s+/g, ' ').trim(), short = rest && rest !== f ? [rest, bare(rest)] : null;
       const out = [];
       for (const x of index) {
-        let s = 0;
+        const fit = (f, b) => { let s = 0;
         for (const k of x.full) { if (k === f) s = Math.max(s, 100); else if (k.startsWith(f)) s = Math.max(s, 78 - Math.min(20, k.length - f.length)); }
         for (const k of x.bare) {
           if (k === b) s = Math.max(s, 95);
@@ -78,13 +81,18 @@
           else if (k.length > 3 && (' ' + b + ' ').includes(' ' + k + ' ')) s = Math.max(s, 50 + k.length);
           else if (b.length > 3) { const d = lev(b, k); if (d <= Math.max(1, Math.floor(b.length / 4))) s = Math.max(s, 72 - d * 8); }
         }
+        return s; };
+        let s = fit(f, b); if (short) { const t = fit(...short); if (t) s = Math.max(s, t - 8 + ((wantFood ? x.kind === 'restaurant' : x.kind === 'summit' || x.kind === 'peak') ? 20 : 0)); }
         if (!s) continue;
         s += PRI[x.kind] * .6; if (wantLift && x.kind === 'lift') s += 25; if (wantRun && x.kind === 'run') s += 25;
-        if (x.resort && norm(x.resort).split(' ').some(w => w.length > 4 && f.includes(w))) s += 8;
+        if (x.resort && !x.full.includes(f) && norm(x.resort).split(' ').some(w => w.length > 4 && f.includes(w))) s += 8;
         out.push({ ...x, score: s });
       }
       return out.sort((a, b) => b.score - a.score || a.name.length - b.name.length).slice(0, limit);
     }
+
+    // A place whose full name was typed, such as "top of the 3 Vallées", so that "top of" is not read as the end of a lift
+    const named = q => { const h = search(q, 1)[0]; return h && h.score >= 98 && !['lift', 'run'].includes(h.kind) ? h : null; };
 
     // Turn a search hit or a coordinate into start or end points on the network: [[node, seconds]]
     function anchor(x, role, end) {
@@ -251,7 +259,7 @@
       strip(`[,;]?\\s*(?<=[\\s,;])(?:(?:the|de|le|la|der)\\s+)?(?:easiest|easy|makkelijkste|makkelijk|facile|einfachste)(?:\\s+(?:way|route|weg|chemin))?(?![\\p{L}])`, () => o.prefer = 'easiest');
       strip(`[,;]?\\s*(?<=[\\s,;])(?:(?:with\\s+)?(?:the\\s+)?(?:fewest|least)\\s+lifts|(?:met\\s+)?(?:zo\\s+)?(?:min mogelijk|minste)\\s+liften)(?![\\p{L}])`, () => o.prefer = 'lifts');
       strip(`[,;]?\\s*(?<=[\\s,;])(?:(?:the|de|le|la)\\s+)?(?:fastest|quickest|snelste|schnellste|rapide)(?:\\s+(?:way|route|weg|chemin))?(?![\\p{L}])`, () => o.prefer = 'fastest');
-      t = t.replace(/[.,;]+\s*$/, ' ');
+      t = t.replace(/[.,;]+\s*$/, ' ').replace(/\b(top|bovenkant|onderkant|bottom)\s+van\s+/giu, '$1 of ');
       const W = {
         from: "from|i am at|i'm at|i am on|i'm on|i am in|i'm in|starting at|starting from|start at|vanaf|vanuit|van|ik ben bij|ik ben in|ik ben op|ik sta bij|depuis|je suis à|von|ab|ich bin in|ich bin bei",
         to: "to|towards|naar|tot|jusqu'à|jusqu'a|vers|à|nach|zu|zum|zur",
@@ -265,6 +273,7 @@
       const FILL = /\b(i want|i would like|i'd like|i need|want|go|get|ski|how|do i|can i|please|bring me|take me|navigate|route|and|ik wil|wil ik|ik|wil|graag|hoe kom|gaan|skiën|je veux|aller|ich will|ich möchte|then|dan|en)\b/giu;
       const clean = q => q.replace(FILL, ' ').replace(/[,;.]+/g, ' ').replace(/\s+/g, ' ').trim();
       const spot = q => {
+        if (named(clean(q))) return { q: clean(q) };
         let end; const c = clean(q).replace(/\b(?:the\s+|de\s+)?(top|bottom|bovenkant|onderkant|base|foot)(?:\s+station)?(?:\s+(?:of|van|de|du|station))?\b/i, (m, w) => { end = /top|boven/i.test(w) ? 'top' : 'bottom'; return ' '; }).trim();
         return { q: c, end };
       };
@@ -288,7 +297,7 @@
     const link = (stops, o = {}, base = '') => `${base}?from=${code(stops[0])}&to=${code(stops[stops.length - 1])}${stops.length > 2 ? '&via=' + stops.slice(1, -1).map(code).join('_') : ''}${o.max ? '&max=' + o.max : ''}${o.prefer ? '&prefer=' + o.prefer : ''}${o.leave ? '&leave=' + o.leave : ''}${o.avoid?.size ? '&avoid=' + [...o.avoid].join('_') : ''}${o.noTypes?.length ? '&nolift=' + o.noTypes.join('_') : ''}${o.resorts?.length ? '&in=' + o.resorts.map(encodeURIComponent).join('_') : ''}${o.steep ? '&steep=' + o.steep : ''}${o.skip?.length ? '&skip=' + o.skip.join('_') : ''}`;
     // Items in a set that lead from the reached part of the network to the rest
     function frontier(time, set) { const f = new Set(); adj.forEach((A, v) => { if (time[v] < Infinity) for (const e of A) if (e.k !== 'link' && time[e.to] === Infinity && set.has(e.k + e.id)) f.add(e.k + e.id); }); return [...f]; }
-    return { explore, frontier, span, anchor, descent, forced, code, decode, link, net, search, route, parse, runTop, runEnd, dist, norm, RANK, TYPE };
+    return { explore, named, frontier, span, anchor, descent, forced, code, decode, link, net, search, route, parse, runTop, runEnd, dist, norm, RANK, TYPE };
   }
   return { create, norm, dist };
 });
