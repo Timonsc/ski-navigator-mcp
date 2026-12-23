@@ -21,7 +21,7 @@ After changing any file, raise the version `V` in `sw.js`, or phones keep the ol
 
 - Slopes and lifts © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the [ODbL](https://opendatacommons.org/licenses/odbl/), through [OpenSkiMap](https://openskimap.org), export of 22 December 2026.
 - Opening hours and status: les3vallees.com, 22 December 2026.
-- Names of peaks, passes, districts and mountain restaurants, and lift numbers: the official piste maps on les3vallees.com, winter 2026-27.
+- Names of peaks, passes, districts and mountain restaurants, and lift numbers: the official piste maps on les3vallees.com, winter 2026-27. Mountain restaurants also from OpenStreetMap, 23 December 2026.
 - Terrain: Mapzen terrain tiles.
 
 Times are estimates. The app shows the stored status only; the connector reads the live one. Always follow the signs on the mountain. This is an unofficial app.

@@ -25,7 +25,7 @@ const limits = {
 const run = async f => { await live.refresh(tools.R.net); try { const { text, data } = f(); return { content: [{ type: 'text', text }], structuredContent: data }; } catch (e) { const known = e instanceof tools.ToolError; if (!known) console.error(e); return { content: [{ type: 'text', text: known ? e.message : 'The planner failed on this request.' }], isError: true }; } };
 
 function server() {
-  const s = new McpServer({ name: 'ski-navigator', title: '3 Vallées ski navigator', version: '3.1.0' }, {
+  const s = new McpServer({ name: 'ski-navigator', title: '3 Vallées ski navigator', version: '3.2.0' }, {
     instructions: `Plans skiing in Les 3 Vallées (Courchevel, La Tania, Méribel, Les Menuires, Saint-Martin, Val Thorens, Orelle).
 The tools are building blocks. Translate any request, however unusual, into them, and combine several calls when one is not enough:
 - Fixed parts go in plan_route stops, in order, with action, stay and times. Wishes go in min_runs, min_ski_km, maximise and run_filter. Hard limits go in max_colour, max_lifts, time and the avoid options.
@@ -35,7 +35,7 @@ The tools are building blocks. Translate any request, however unusual, into them
 - If a call says something is not possible, loosen the least important wish, try again, and tell the person what you changed.
 - No start named means: start where the person is now. Do not ask and do not assume a village. Get their current location with your own location tool (exact if you can choose) and pass it as from, "latitude,longitude". The connector cannot read the phone itself. Ask for a start only if you have no location tool, it is refused, or they are not near the slopes. This also holds in the evening: if lifts are closed now, plan for the next opening (set date) and use the current location if it is near the slopes. For later days, ask if no start is given.
 - Closed runs and lifts are avoided by default. If that blocks the way, tell the person what blocks it and offer the nearest reachable village. Use closed_policy "warn" only if they want the route anyway.
-Never make up runs, lifts or times. Pass the current local time as leave_at if they leave now. Weather and snow are not in the data. Of the mountain restaurants only Courchevel's and Caron 3200 are, without opening hours: elsewhere say so and use a named place or GPS point for a lunch stop.
+Never make up runs, lifts or times. Pass the current local time as leave_at if they leave now. Weather and snow are not in the data. About 55 mountain restaurants and huts are (list them with search kind "place" and near), but not their opening hours, prices or quality, and not the restaurants in the villages: say so, and advise to check that a lunch stop is open.
 In the answer, give the map link, the latest departure and when the status was read. Put warnings about closed runs, tight lifts and off-piste itineraries first. Summarise long routes instead of listing every step.`
   });
   s.registerTool('plan_route', {

@@ -12,7 +12,7 @@ class ToolError extends Error {}
 function find(q) {
   const at = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/.exec(q);
   if (at) return { hit: { kind: 'point', at: [+at[1], +at[2]], name: 'GPS position' } };
-  const whole = R.named(q); if (whole) return { hit: whole };
+  const whole = R.named(q); if (whole) { const twin = R.search(q, 4).find(h => h.id !== whole.id && h.kind === whole.kind && h.score === whole.score); return { hit: whole, ...(twin ? { twin: twin.name } : {}) }; }
   let end; const name = q.replace(/^\s*(?:the\s+)?(top|bottom)\s+(?:station\s+)?(?:of\s+)?/i, (m, w) => { end = w.toLowerCase(); return ''; });
   const hits = R.search(name, 4); if (!hits.length || hits[0].score < 50) throw new ToolError(`No place, lift or run called "${q}". Use search to find the right name.`);
   return { hit: hits[0], end };
@@ -190,6 +190,7 @@ function planOnce(a, w, stops, extra, turn, count) {
   }
   if (o.error) throw new ToolError(`No route: ${explain(stops, { ...opt, clock: undefined })}${opt.closed.size ? ` ${w.statusNote} Set closed_policy "warn" to plan through closed items.` : ''}`);
   if (wants && !o.matching) notes.push(`No run matches run_filter${opt.closed.size ? ' among the runs that are not closed' : ''}, so only the connecting route is planned. Loosen the filter.`);
+  for (const s of stops) if (s.twin) notes.push(`There is also ${s.twin}. This uses ${s.hit.name}, so check which one is meant.`);
   if (o.rushed && wants) notes.push('Closing times leave no room for extra runs, so this is only the way there.');
   if (o.missing.length) notes.push(`Not fully possible${hard < Infinity || a.max_lifts !== undefined ? ' within the limits' : ''}: ${o.missing.join(', ')} would be needed.`);
   if (from.hit.kind === 'point') { const n = nearest(from.hit.at); notes.push(`The start is a GPS position ${km(n.d)} from the nearest run or lift, ${km(n.far)} from ${n.place}.${n.d > 300 ? ' That is a long way from the slopes, so check the start with the person.' : ''} The map link starts from the nearest point on the slopes, not the exact position.`); }

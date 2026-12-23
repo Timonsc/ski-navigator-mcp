@@ -82,7 +82,7 @@
           else if (b.length > 3) { const d = lev(b, k); if (d <= Math.max(1, Math.floor(b.length / 4))) s = Math.max(s, 72 - d * 8); }
         }
         return s; };
-        let s = fit(f, b); if (short) { const t = fit(...short); if (t) s = Math.max(s, t - 8 + ((wantFood ? x.kind === 'restaurant' : x.kind === 'summit' || x.kind === 'peak') ? 20 : 0)); }
+        let s = fit(f, b); if (short) { const t = fit(...short); if (t) s = Math.max(s, t - 8 + (wantFood ? (x.kind === 'restaurant' ? 45 : 0) : x.kind === 'summit' || x.kind === 'peak' ? 20 : 0)); }
         if (!s) continue;
         s += PRI[x.kind] * .6; if (wantLift && x.kind === 'lift') s += 25; if (wantRun && x.kind === 'run') s += 25;
         if (x.resort && !x.full.includes(f) && norm(x.resort).split(' ').some(w => w.length > 4 && f.includes(w))) s += 8;
